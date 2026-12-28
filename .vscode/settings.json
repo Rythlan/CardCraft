@@ -1,0 +1,11 @@
+{
+    // Use Espressif's clangd (has Xtensa support) instead of system clangd
+    "clangd.path": "/home/rythlan/.local/opt/esp-clangd/bin/clangd",
+    "clangd.arguments": [
+        "--query-driver=/home/rythlan/.platformio/packages/toolchain-xtensa-esp32s3/bin/*",
+        "--compile-commands-dir=${workspaceFolder}",
+        "--background-index"
+    ],
+    // Don't let Microsoft cpptools IntelliSense duplicate/squiggle over clangd
+    "C_Cpp.intelliSenseEngine": "disabled"
+}

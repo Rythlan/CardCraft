@@ -1,0 +1,21 @@
+# clangd config — Espressif recommended for Xtensa/GCC cross builds
+CompileFlags:
+  CompilationDatabase: .
+  # Use built-in headers from the xtensa toolchain (queried via --query-driver)
+  BuiltinHeaders: QueryDriver
+  # Strip GCC/xtensa codegen flags clangd can't parse (they don't affect the AST)
+  Remove:
+    - -m*
+    - -f*
+  Add:
+    - -fexceptions
+    - -fno-rtti
+    - -fms-extensions
+    - -Wno-deprecated-declarations   # hide M5GFX drawString deprecation noise for now
+
+Diagnostics:
+  Suppress:
+    - odr
+
+Index:
+  StandardLibrary: No

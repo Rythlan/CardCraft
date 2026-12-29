@@ -4,6 +4,8 @@
 
 namespace cc {
 
+static constexpr const char *BUILD_TAG = "0.2.0b";
+
 static constexpr int SCREEN_W = 240;
 static constexpr int SCREEN_H = 135;
 
@@ -67,8 +69,7 @@ enum Face : uint8_t {
 
 static constexpr int HOTBAR_SLOTS = 8;
 static constexpr uint8_t HOTBAR_BLOCKS[HOTBAR_SLOTS] = {
-  BLOCK_GRASS, BLOCK_DIRT, BLOCK_STONE, BLOCK_COBBLE,
-  BLOCK_LOG, BLOCK_LEAVES, BLOCK_SAND, BLOCK_PLANKS
-};
+    BLOCK_GRASS, BLOCK_DIRT,   BLOCK_STONE, BLOCK_COBBLE,
+    BLOCK_LOG,   BLOCK_LEAVES, BLOCK_SAND,  BLOCK_PLANKS};
 
-}
+} // namespace cc

@@ -21,7 +21,14 @@ enum Overlay : uint8_t {
   OVERLAY_DEBUG
 };
 
-M5Canvas canvas(&M5Cardputer.Display);
+// Ping-pong buffers: the next frame renders while the previous is still
+// going out over SPI.
+M5Canvas canvasA(&M5Cardputer.Display);
+M5Canvas canvasB(&M5Cardputer.Display);
+M5Canvas *canvas = &canvasA;   // being drawn into; swapped after each push
+M5Canvas *backBuf = &canvasB;  // in flight after a push
+bool pipeline = true;          // false if the second canvas failed to allocate
+bool displayTxOpen = false;    // display transaction held open across frames
 Player player;
 RayHit targetHit;
 
@@ -74,18 +81,18 @@ void drawBatteryCorner(uint16_t barBg) {
   const int by = 2;
   const int bw = 12;
   const int bh = 7;
-  canvas.drawRect(bx, by, bw, bh, col);
-  canvas.fillRect(bx + bw, by + 2, 2, 3, col);
+  canvas->drawRect(bx, by, bw, bh, col);
+  canvas->fillRect(bx + bw, by + 2, 2, 3, col);
   if (batteryLevel > 0) {
     int fillW = (batteryLevel * (bw - 2) + 50) / 100;
     if (fillW < 1) fillW = 1;
-    canvas.fillRect(bx + 1, by + 1, fillW, bh - 2, col);
+    canvas->fillRect(bx + 1, by + 1, fillW, bh - 2, col);
   }
 
-  canvas.setTextSize(1);
-  canvas.setTextColor(col, barBg);
-  canvas.setCursor(SCREEN_W - 4 - 24, 2);
-  canvas.print(batteryPct);
+  canvas->setTextSize(1);
+  canvas->setTextColor(col, barBg);
+  canvas->setCursor(SCREEN_W - 4 - 24, 2);
+  canvas->print(batteryPct);
 }
 
 void drawBootScreen() {
@@ -98,7 +105,8 @@ void drawBootScreen() {
   d.setTextSize(1);
   d.setTextColor(rgb565(150, 200, 170), rgb565(8, 12, 18));
   d.setCursor(14, 38);
-  d.print("by Rythlan");
+  d.print("by Rythlan  ");
+  d.print(BUILD_TAG);
   d.setTextColor(rgb565(220, 228, 236), rgb565(8, 12, 18));
   d.setCursor(14, 54);
   d.print("a tiny voxel sandbox");
@@ -107,7 +115,7 @@ void drawBootScreen() {
   d.print("generating world...");
   d.setCursor(14, 100);
   d.setTextColor(rgb565(110, 124, 140), rgb565(8, 12, 18));
-  d.print("E/S/A/D move  SPACE jump  FN sprint");
+  d.print("E/S/A/D move SPACE jump FN/OPT sprint");
   d.setCursor(14, 112);
   d.print("X break  C place  , / ; . look  1-8 hotbar");
   d.setCursor(14, 124);
@@ -148,6 +156,7 @@ Input readInput() {
     }
   }
   if (ks.space) in.jump = true;
+  // Cardputer-Adv uses Fn/Opt for sprint; keep Shift as a fallback.
   in.sprint = ks.fn || ks.opt || ks.shift;
   in.toggleHelp = helpDown && !prevHelpKey;
   in.toggleDebug = debugDown && !prevDebugKey;
@@ -183,25 +192,25 @@ void handleBuildActions(const Input &in) {
 
 void drawTopBar() {
   uint16_t barBg = rgb565(12, 16, 21);
-  canvas.fillRect(0, 0, SCREEN_W, 11, barBg);
-  canvas.setTextSize(1);
-  canvas.setTextColor(rgb565(232, 238, 244), barBg);
-  canvas.setCursor(3, 2);
+  canvas->fillRect(0, 0, SCREEN_W, 11, barBg);
+  canvas->setTextSize(1);
+  canvas->setTextColor(rgb565(232, 238, 244), barBg);
+  canvas->setCursor(3, 2);
   char buf[48];
   snprintf(buf, sizeof(buf), "CARDCRAFT %2u FPS  %s", (unsigned)shownFps,
            blockNames[selectedBlock]);
-  canvas.print(buf);
+  canvas->print(buf);
   drawBatteryCorner(barBg);
 }
 
 void drawInfoRow(int y, const char* label, const char* value,
                  uint16_t bg, uint16_t labelCol, uint16_t valueCol) {
-  canvas.setTextColor(labelCol, bg);
-  canvas.setCursor(8, y);
-  canvas.print(label);
-  canvas.setTextColor(valueCol, bg);
-  canvas.setCursor(86, y);
-  canvas.print(value);
+  canvas->setTextColor(labelCol, bg);
+  canvas->setCursor(8, y);
+  canvas->print(label);
+  canvas->setTextColor(valueCol, bg);
+  canvas->setCursor(86, y);
+  canvas->print(value);
 }
 
 void drawDebugOverlay() {
@@ -211,13 +220,14 @@ void drawDebugOverlay() {
   uint16_t valueCol = rgb565(224, 232, 240);
   uint16_t accent = rgb565(120, 220, 140);
 
-  canvas.fillRect(0, 0, SCREEN_W, SCREEN_H, bg);
-  canvas.fillRect(0, 0, SCREEN_W, 11, barBg);
-  canvas.drawFastHLine(0, 11, SCREEN_W, rgb565(40, 48, 58));
-  canvas.setTextSize(1);
-  canvas.setTextColor(accent, barBg);
-  canvas.setCursor(4, 2);
-  canvas.print("DEBUG  G: close");
+  canvas->fillRect(0, 0, SCREEN_W, SCREEN_H, bg);
+  canvas->fillRect(0, 0, SCREEN_W, 11, barBg);
+  canvas->drawFastHLine(0, 11, SCREEN_W, rgb565(40, 48, 58));
+  canvas->setTextSize(1);
+  canvas->setTextColor(accent, barBg);
+  canvas->setCursor(4, 2);
+  canvas->print("DEBUG  G: close  ");
+  canvas->print(BUILD_TAG);
   drawBatteryCorner(barBg);
 
   char val[32];
@@ -277,8 +287,9 @@ void drawDebugOverlay() {
   drawInfoRow(y, "POS", val, bg, labelCol, valueCol);
   y += step;
 
-  snprintf(val, sizeof(val), "%dx%dx%d  %dx%d", WORLD_W, WORLD_H, WORLD_D,
-           RENDER_W, RENDER_H);
+  snprintf(val, sizeof(val), "%dx%dx%d  %dx%d  %s%s", WORLD_W, WORLD_H, WORLD_D,
+           RENDER_W, RENDER_H, pipeline ? "PIPE" : "SYNC",
+           rendererDualCore() ? " C2" : "");
   drawInfoRow(y, "WORLD", val, bg, labelCol, valueCol);
 }
 
@@ -309,39 +320,40 @@ void drawHelpOverlay() {
   uint16_t txtCol = rgb565(224, 232, 240);
   uint16_t dimCol = rgb565(120, 132, 146);
 
-  canvas.fillRect(0, 0, SCREEN_W, SCREEN_H, bg);
-  canvas.fillRect(0, 0, SCREEN_W, 11, barBg);
-  canvas.drawFastHLine(0, 11, SCREEN_W, rgb565(40, 48, 58));
-  canvas.setTextSize(1);
-  canvas.setTextColor(txtCol, barBg);
-  canvas.setCursor(4, 2);
-  canvas.print("KEYBINDINGS  H: close");
+  canvas->fillRect(0, 0, SCREEN_W, SCREEN_H, bg);
+  canvas->fillRect(0, 0, SCREEN_W, 11, barBg);
+  canvas->drawFastHLine(0, 11, SCREEN_W, rgb565(40, 48, 58));
+  canvas->setTextSize(1);
+  canvas->setTextColor(txtCol, barBg);
+  canvas->setCursor(4, 2);
+  canvas->print("KEYBINDINGS  H: close  ");
+  canvas->print(BUILD_TAG);
   drawBatteryCorner(barBg);
 
   int y = 22;
   for (const Entry &e : left) {
-    canvas.setTextColor(keyCol, bg);
-    canvas.setCursor(8, y);
-    canvas.print(e.key);
-    canvas.setTextColor(txtCol, bg);
-    canvas.setCursor(50, y);
-    canvas.print(e.desc);
+    canvas->setTextColor(keyCol, bg);
+    canvas->setCursor(8, y);
+    canvas->print(e.key);
+    canvas->setTextColor(txtCol, bg);
+    canvas->setCursor(50, y);
+    canvas->print(e.desc);
     y += 12;
   }
   y = 22;
   for (const Entry &e : right) {
-    canvas.setTextColor(keyCol, bg);
-    canvas.setCursor(132, y);
-    canvas.print(e.key);
-    canvas.setTextColor(txtCol, bg);
-    canvas.setCursor(170, y);
-    canvas.print(e.desc);
+    canvas->setTextColor(keyCol, bg);
+    canvas->setCursor(132, y);
+    canvas->print(e.key);
+    canvas->setTextColor(txtCol, bg);
+    canvas->setCursor(170, y);
+    canvas->print(e.desc);
     y += 12;
   }
 
-  canvas.setTextColor(dimCol, bg);
-  canvas.setCursor(8, 118);
-  canvas.print("W = forward   J = jump   Game paused");
+  canvas->setTextColor(dimCol, bg);
+  canvas->setCursor(8, 118);
+  canvas->print("W = forward   J = jump   Game paused");
 }
 
 void drawOverlay() {
@@ -354,10 +366,10 @@ void drawHud() {
 
   int cx = SCREEN_W / 2;
   int cy = (RENDER_H * PIXEL_SCALE) / 2;
-  canvas.drawFastHLine(cx - 4, cy, 9, rgb565(10, 12, 14));
-  canvas.drawFastVLine(cx, cy - 4, 9, rgb565(10, 12, 14));
-  canvas.drawFastHLine(cx - 3, cy, 7, rgb565(250, 250, 250));
-  canvas.drawFastVLine(cx, cy - 3, 7, rgb565(250, 250, 250));
+  canvas->drawFastHLine(cx - 4, cy, 9, rgb565(10, 12, 14));
+  canvas->drawFastVLine(cx, cy - 4, 9, rgb565(10, 12, 14));
+  canvas->drawFastHLine(cx - 3, cy, 7, rgb565(250, 250, 250));
+  canvas->drawFastVLine(cx, cy - 3, 7, rgb565(250, 250, 250));
 
   const int slotW = 22;
   const int slotH = 18;
@@ -371,15 +383,15 @@ void drawHud() {
     bool sel = (i == hotbarIndex);
     uint16_t fill = sel ? rgb565(54, 58, 64) : rgb565(18, 20, 24);
     uint16_t border = sel ? rgb565(250, 250, 250) : rgb565(92, 98, 106);
-    canvas.fillRect(x, y, slotW, slotH, fill);
-    canvas.drawRect(x, y, slotW, slotH, border);
+    canvas->fillRect(x, y, slotW, slotH, fill);
+    canvas->drawRect(x, y, slotW, slotH, border);
 
     uint16_t numColor = sel ? rgb565(255, 255, 255) : rgb565(172, 178, 186);
-    canvas.setTextColor(numColor, fill);
-    canvas.setCursor(x + 3, y + 2);
-    canvas.print((char)('1' + i));
+    canvas->setTextColor(numColor, fill);
+    canvas->setCursor(x + 3, y + 2);
+    canvas->print((char)('1' + i));
 
-    canvas.fillRect(x + 5, y + 10, 12, 6, blockUiColor[HOTBAR_BLOCKS[i]]);
+    canvas->fillRect(x + 5, y + 10, 12, 6, blockUiColor[HOTBAR_BLOCKS[i]]);
   }
 }
 
@@ -412,9 +424,9 @@ void setupGame() {
   hotbarIndex = 0;
   selectedBlock = HOTBAR_BLOCKS[hotbarIndex];
 
-  canvas.setPsram(false);
-  canvas.setColorDepth(16);
-  if (!canvas.createSprite(SCREEN_W, SCREEN_H)) {
+  canvas->setPsram(false);
+  canvas->setColorDepth(16);
+  if (!canvas->createSprite(SCREEN_W, SCREEN_H)) {
     M5Cardputer.Display.fillScreen(rgb565(60, 8, 8));
     M5Cardputer.Display.setTextSize(1);
     M5Cardputer.Display.setTextColor(rgb565(255, 220, 220), rgb565(60, 8, 8));
@@ -422,6 +434,11 @@ void setupGame() {
     M5Cardputer.Display.print("Sprite allocation failed");
     while (true) delay(1000);
   }
+
+  // Second buffer enables the pipeline; without it we wait for each push.
+  backBuf->setPsram(false);
+  backBuf->setColorDepth(16);
+  pipeline = backBuf->createSprite(SCREEN_W, SCREEN_H);
 
   fpsTimerMs = millis();
   lastFrameMs = fpsTimerMs;
@@ -471,10 +488,12 @@ void loopGame() {
     bool redraw = overlayChanged || batteryUpdated ||
                   (overlayMode == OVERLAY_DEBUG && now - lastOverlayDrawMs >= 500);
     if (redraw) {
-      canvas.startWrite();
+      // A frame may still be in flight; wait before redrawing into a buffer.
+      M5Cardputer.Display.waitDMA();
+      canvas->startWrite();
       drawOverlay();
-      canvas.endWrite();
-      canvas.pushSprite(0, 0);
+      canvas->endWrite();
+      canvas->pushSprite(0, 0);
       M5Cardputer.Display.waitDMA();
       lastOverlayDrawMs = now;
     }
@@ -502,14 +521,30 @@ void loopGame() {
   updateTarget();
   handleBuildActions(in);
 
-  canvas.startWrite();
-  renderScene(player, targetHit, (uint16_t *)canvas.getBuffer());
+  canvas->startWrite();
+  renderScene(player, targetHit, (uint16_t *)canvas->getBuffer());
   drawHud();
-  canvas.endWrite();
-  canvas.pushSprite(0, 0);
-  M5Cardputer.Display.waitDMA();
+  canvas->endWrite();
 
-  workMsAvg += (micros() - workStart) * 0.0001f - workMsAvg * 0.1f;
+  if (pipeline) {
+    // One transaction stays open across frames, so pushSprite() only queues
+    // the transfer and returns; the next push's window commands wait for it,
+    // keeping the two buffers from colliding.
+    if (!displayTxOpen) {
+      M5Cardputer.Display.startWrite();
+      displayTxOpen = true;
+    }
+    canvas->pushSprite(0, 0);
+    M5Canvas *swap = canvas;
+    canvas = backBuf;
+    backBuf = swap;
+  } else {
+    canvas->pushSprite(0, 0);
+    M5Cardputer.Display.waitDMA();
+  }
+
+  float workMs = (micros() - workStart) * 0.001f;
+  workMsAvg += (workMs - workMsAvg) * 0.1f;
 
   updateFps(now);
 }

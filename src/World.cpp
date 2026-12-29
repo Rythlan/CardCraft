@@ -1,6 +1,7 @@
 #include "World.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 namespace cc {
 
@@ -30,12 +31,13 @@ const uint8_t PERM[256] = {
 uint32_t g_seed = 1;
 int g_spawnY = 16;
 
-uint8_t heights[WORLD_W * WORLD_D];
+// Generation-only scratch, freed right after generateWorld() (~15 KB SRAM).
+uint8_t *heights = nullptr;
 
 constexpr int CGX = WORLD_W / 2 + 1;
 constexpr int CGY = WORLD_H / 2 + 1;
 constexpr int CGZ = WORLD_D / 2 + 1;
-uint8_t caveGrid[CGX * CGY * CGZ];
+uint8_t *caveGrid = nullptr;
 
 inline uint32_t hash32(uint32_t x) {
   x ^= x >> 16;
@@ -282,6 +284,16 @@ void fillBorder() {
 
 void generateWorld(uint32_t seed) {
   g_seed = seed ? seed : 1;
+  heights = (uint8_t *)malloc(WORLD_W * WORLD_D);
+  caveGrid = (uint8_t *)malloc(CGX * CGY * CGZ);
+  if (!heights || !caveGrid) {
+    // OOM at boot; the canvas allocation right after shows an error screen.
+    free(heights);
+    free(caveGrid);
+    heights = nullptr;
+    caveGrid = nullptr;
+    return;
+  }
   for (int z = 0; z < WORLD_D; ++z) {
     for (int x = 0; x < WORLD_W; ++x) {
       heights[x + z * WORLD_W] = (uint8_t)terrainHeightAt(x, z);
@@ -325,6 +337,10 @@ void generateWorld(uint32_t seed) {
   generateTrees();
   fillBorder();
   g_spawnY = heights[WORLD_W / 2 + (WORLD_D / 2) * WORLD_W];
+  free(heights);
+  heights = nullptr;
+  free(caveGrid);
+  caveGrid = nullptr;
 }
 
 int getSpawnY() {

@@ -14,85 +14,186 @@ struct RayHit {
   float dist;
 };
 
-inline bool traceRay(float ox, float oy, float oz,
-                     float dx, float dy, float dz,
+// Eye cell and per-axis boundary distances; constant for all rays in a frame.
+struct RayOrigin {
+  int x, y, z;
+  int idx;
+  float toNegX, toPosX;
+  float toNegY, toPosY;
+  float toNegZ, toPosZ;
+};
+
+// Per-axis DDA state. X/Z axes change per pixel; the Y axis is shared by a row.
+struct RayAxis {
+  float tDelta;
+  float tMax;
+  int step;
+  int idxStep;
+};
+
+inline RayOrigin makeRayOrigin(float ox, float oy, float oz) {
+  RayOrigin o;
+  o.x = (int)floorf(ox);
+  o.y = (int)floorf(oy);
+  o.z = (int)floorf(oz);
+  o.idx = worldIndex(o.x, o.y, o.z);
+
+  float fx = ox - (float)o.x;
+  float fy = oy - (float)o.y;
+  float fz = oz - (float)o.z;
+  o.toNegX = fx;
+  o.toPosX = 1.0f - fx;
+  o.toNegY = fy;
+  o.toPosY = 1.0f - fy;
+  o.toNegZ = fz;
+  o.toPosZ = 1.0f - fz;
+  return o;
+}
+
+inline RayAxis makeRayAxis(float dir, float toNeg, float toPos, int idxUnit) {
+  RayAxis a;
+  a.step = (dir >= 0.0f) ? 1 : -1;
+  a.idxStep = a.step * idxUnit;
+  float ad = fabsf(dir);
+  a.tDelta = (ad > 1e-6f) ? (1.0f / ad) : 1e30f;
+  a.tMax = ((dir > 0.0f) ? toPos : toNeg) * a.tDelta;
+  return a;
+}
+
+inline bool traceRay(const RayOrigin &o,
+                     const RayAxis &ax, const RayAxis &ay, const RayAxis &az,
                      float maxDist, RayHit &out) {
-  int x = (int)floorf(ox);
-  int y = (int)floorf(oy);
-  int z = (int)floorf(oz);
+  int x = o.x;
+  int y = o.y;
+  int z = o.z;
+  int idx = o.idx;
 
-  int stepX = (dx >= 0.0f) ? 1 : -1;
-  int stepY = (dy >= 0.0f) ? 1 : -1;
-  int stepZ = (dz >= 0.0f) ? 1 : -1;
+  // Check the starting cell too; the eye is virtually always in air.
+  if ((unsigned)x >= (unsigned)WORLD_W || (unsigned)z >= (unsigned)WORLD_D ||
+      y >= WORLD_H) {
+    out.hit = false;
+    return false;
+  }
+  uint8_t b = worldData[idx];
+  if (b != BLOCK_AIR) {
+    out.hit = true;
+    out.block = b;
+    out.face = FACE_ZP;
+    out.bx = (int16_t)x;
+    out.by = (int16_t)y;
+    out.bz = (int16_t)z;
+    out.dist = 0.0f;
+    return true;
+  }
 
-  float tDeltaX = (fabsf(dx) > 1e-6f) ? fabsf(1.0f / dx) : 1e30f;
-  float tDeltaY = (fabsf(dy) > 1e-6f) ? fabsf(1.0f / dy) : 1e30f;
-  float tDeltaZ = (fabsf(dz) > 1e-6f) ? fabsf(1.0f / dz) : 1e30f;
+  const int stepX = ax.step;
+  const int stepY = ay.step;
+  const int stepZ = az.step;
+  const int idxStepX = ax.idxStep;
+  const int idxStepY = ay.idxStep;
+  const int idxStepZ = az.idxStep;
+  const uint8_t faceX = (stepX > 0) ? FACE_XN : FACE_XP;
+  const uint8_t faceY = (stepY > 0) ? FACE_YN : FACE_YP;
+  const uint8_t faceZ = (stepZ > 0) ? FACE_ZN : FACE_ZP;
+  const float tDeltaX = ax.tDelta;
+  const float tDeltaY = ay.tDelta;
+  const float tDeltaZ = az.tDelta;
+  float tMaxX = ax.tMax;
+  float tMaxY = ay.tMax;
+  float tMaxZ = az.tMax;
 
-  float tMaxX = ((dx > 0.0f) ? ((float)x + 1.0f - ox) : (ox - (float)x)) * tDeltaX;
-  float tMaxY = ((dy > 0.0f) ? ((float)y + 1.0f - oy) : (oy - (float)y)) * tDeltaY;
-  float tMaxZ = ((dz > 0.0f) ? ((float)z + 1.0f - oz) : (oz - (float)z)) * tDeltaZ;
-
-  int idx = worldIndex(x, y, z);
-  int idxStepX = stepX;
-  int idxStepY = stepY * PW;
-  int idxStepZ = stepZ * WORLD_LAYER;
-
-  uint8_t face = FACE_ZP;
-  float t = 0.0f;
-
-  for (int i = 0; i < 160; ++i) {
-    if ((unsigned)x >= (unsigned)WORLD_W || (unsigned)z >= (unsigned)WORLD_D ||
-        y >= WORLD_H) {
-      return false;
-    }
-    uint8_t b = worldData[idx];
-    if (b != BLOCK_AIR) {
-      out.hit = true;
-      out.block = b;
-      out.face = face;
-      out.bx = (int16_t)x;
-      out.by = (int16_t)y;
-      out.bz = (int16_t)z;
-      out.dist = t;
-      return true;
-    }
-
+  // Each branch steps one axis, bounds-checks it, and tests the new cell at
+  // once; the stepped axis' tMax is the hit distance. Termination: the
+  // smallest tMax always grows by its tDelta, so maxDist is always passed.
+  for (;;) {
     if (tMaxX < tMaxY) {
       if (tMaxX < tMaxZ) {
+        if (tMaxX > maxDist) break;
         x += stepX;
+        if ((unsigned)x >= (unsigned)WORLD_W) break;
         idx += idxStepX;
-        t = tMaxX;
+        b = worldData[idx];
+        if (b != BLOCK_AIR) {
+          out.hit = true;
+          out.block = b;
+          out.face = faceX;
+          out.bx = (int16_t)x;
+          out.by = (int16_t)y;
+          out.bz = (int16_t)z;
+          out.dist = tMaxX;
+          return true;
+        }
         tMaxX += tDeltaX;
-        face = (stepX > 0) ? FACE_XN : FACE_XP;
       } else {
+        if (tMaxZ > maxDist) break;
         z += stepZ;
+        if ((unsigned)z >= (unsigned)WORLD_D) break;
         idx += idxStepZ;
-        t = tMaxZ;
+        b = worldData[idx];
+        if (b != BLOCK_AIR) {
+          out.hit = true;
+          out.block = b;
+          out.face = faceZ;
+          out.bx = (int16_t)x;
+          out.by = (int16_t)y;
+          out.bz = (int16_t)z;
+          out.dist = tMaxZ;
+          return true;
+        }
         tMaxZ += tDeltaZ;
-        face = (stepZ > 0) ? FACE_ZN : FACE_ZP;
       }
     } else {
       if (tMaxY < tMaxZ) {
+        if (tMaxY > maxDist) break;
         y += stepY;
+        // y < 0 lands in the stone border fillBorder() leaves at the bottom.
+        if (y >= WORLD_H) break;
         idx += idxStepY;
-        t = tMaxY;
+        b = worldData[idx];
+        if (b != BLOCK_AIR) {
+          out.hit = true;
+          out.block = b;
+          out.face = faceY;
+          out.bx = (int16_t)x;
+          out.by = (int16_t)y;
+          out.bz = (int16_t)z;
+          out.dist = tMaxY;
+          return true;
+        }
         tMaxY += tDeltaY;
-        face = (stepY > 0) ? FACE_YN : FACE_YP;
       } else {
+        if (tMaxZ > maxDist) break;
         z += stepZ;
+        if ((unsigned)z >= (unsigned)WORLD_D) break;
         idx += idxStepZ;
-        t = tMaxZ;
+        b = worldData[idx];
+        if (b != BLOCK_AIR) {
+          out.hit = true;
+          out.block = b;
+          out.face = faceZ;
+          out.bx = (int16_t)x;
+          out.by = (int16_t)y;
+          out.bz = (int16_t)z;
+          out.dist = tMaxZ;
+          return true;
+        }
         tMaxZ += tDeltaZ;
-        face = (stepZ > 0) ? FACE_ZN : FACE_ZP;
       }
     }
-
-    if (t > maxDist) break;
   }
 
   out.hit = false;
   return false;
+}
+
+inline bool traceRay(float ox, float oy, float oz,
+                     float dx, float dy, float dz,
+                     float maxDist, RayHit &out) {
+  RayOrigin o = makeRayOrigin(ox, oy, oz);
+  RayAxis ax = makeRayAxis(dx, o.toNegX, o.toPosX, 1);
+  RayAxis ay = makeRayAxis(dy, o.toNegY, o.toPosY, PW);
+  RayAxis az = makeRayAxis(dz, o.toNegZ, o.toPosZ, WORLD_LAYER);
+  return traceRay(o, ax, ay, az, maxDist, out);
 }
 
 inline void previousCell(const RayHit &h, int &px, int &py, int &pz) {

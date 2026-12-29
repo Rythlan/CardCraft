@@ -2,6 +2,10 @@
 
 Voxel sandbox for the M5Stack Cardputer-Adv. Beta hobby project, inspired by `cave-mine-cardputer-alpha1` and rewritten for better performance.
 
+<p align="center">
+  <img src="./images/cardcraft.jpg" width="600" alt="CardCraft running on Cardputer-Adv">
+</p>
+
 ## Features
 
 - 3D voxel rendering at 120x67, scaled 2x to 240x135

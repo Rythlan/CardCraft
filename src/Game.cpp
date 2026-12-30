@@ -18,7 +18,8 @@ namespace {
 enum Overlay : uint8_t {
   OVERLAY_NONE = 0,
   OVERLAY_HELP,
-  OVERLAY_DEBUG
+  OVERLAY_DEBUG,
+  OVERLAY_WORLD
 };
 
 // Ping-pong canvases: render one while the other transfers over SPI.
@@ -30,6 +31,8 @@ bool pipeline = true;          // false if second canvas alloc failed
 bool displayTxOpen = false;    // SPI transaction held open across frames
 Player player;
 RayHit targetHit;
+WorldSize worldMode = WorldSize::Large;
+uint32_t worldSeed = 0x43415244U;
 
 int hotbarIndex = 0;
 uint8_t selectedBlock = BLOCK_GRASS;
@@ -38,6 +41,9 @@ bool prevBreak = false;
 bool prevPlace = false;
 bool prevHelpKey = false;
 bool prevDebugKey = false;
+bool prevWorldKey = false;
+bool prevLargeKey = false;
+bool prevLegacyKey = false;
 
 uint32_t lastFrameMs = 0;
 uint32_t fpsTimerMs = 0;
@@ -118,13 +124,16 @@ void drawBootScreen() {
   d.setCursor(14, 112);
   d.print("X break  C place  , / ; . look  1-8 hotbar");
   d.setCursor(14, 124);
-  d.print("H help  G debug  R respawn");
+  d.print("H help  G debug  R respawn  M world");
 }
 
 Input readInput() {
   Input in;
   bool helpDown = false;
   bool debugDown = false;
+  bool worldDown = false;
+  bool largeDown = false;
+  bool legacyDown = false;
   auto &ks = M5Cardputer.Keyboard.keysState();
   for (char raw : ks.word) {
     char c = raw;
@@ -145,10 +154,13 @@ Input readInput() {
       case 'r': in.respawn = true; break;
       case 'h': helpDown = true; break;
       case 'g': debugDown = true; break;
+      case 'm': worldDown = true; break;
       case '-': case '[': in.hotbarStep = -1; break;
       case '=': case '+': case ']': in.hotbarStep = 1; break;
+      case '1': in.hotbarSelect = 0; largeDown = true; break;
+      case '2': in.hotbarSelect = 1; legacyDown = true; break;
       default:
-        if (c >= '1' && c <= '8') {
+        if (c >= '3' && c <= '8') {
           in.hotbarSelect = c - '1';
         }
         break;
@@ -159,8 +171,14 @@ Input readInput() {
   in.sprint = ks.fn || ks.opt || ks.shift;
   in.toggleHelp = helpDown && !prevHelpKey;
   in.toggleDebug = debugDown && !prevDebugKey;
+  in.toggleWorld = worldDown && !prevWorldKey;
+  in.selectLarge = largeDown && !prevLargeKey;
+  in.selectLegacy = legacyDown && !prevLegacyKey;
   prevHelpKey = helpDown;
   prevDebugKey = debugDown;
+  prevWorldKey = worldDown;
+  prevLargeKey = largeDown;
+  prevLegacyKey = legacyDown;
   return in;
 }
 
@@ -286,10 +304,58 @@ void drawDebugOverlay() {
   drawInfoRow(y, "POS", val, bg, labelCol, valueCol);
   y += step;
 
-  snprintf(val, sizeof(val), "%dx%dx%d  %dx%d  %s%s", WORLD_W, WORLD_H, WORLD_D,
+  snprintf(val, sizeof(val), "%dx%dx%d  %dx%d  %s%s", worldW, WORLD_H, worldD,
            RENDER_W, RENDER_H, pipeline ? "PIPE" : "SYNC",
            rendererDualCore() ? " C2" : "");
   drawInfoRow(y, "WORLD", val, bg, labelCol, valueCol);
+}
+
+void drawWorldMenuOverlay() {
+  uint16_t bg = rgb565(8, 12, 18);
+  uint16_t barBg = rgb565(12, 16, 21);
+  uint16_t labelCol = rgb565(132, 150, 168);
+  uint16_t valueCol = rgb565(224, 232, 240);
+  uint16_t accent = rgb565(120, 220, 140);
+
+  canvas->fillRect(0, 0, SCREEN_W, SCREEN_H, bg);
+  canvas->fillRect(0, 0, SCREEN_W, 11, barBg);
+  canvas->drawFastHLine(0, 11, SCREEN_W, rgb565(40, 48, 58));
+  canvas->setTextSize(1);
+  canvas->setTextColor(accent, barBg);
+  canvas->setCursor(4, 2);
+  canvas->print("WORLD MENU  M: close");
+  drawBatteryCorner(barBg);
+
+  char val[40];
+  int y = 22;
+  bool largeActive = worldMode == WorldSize::Large;
+  bool legacyActive = !largeActive;
+  snprintf(val, sizeof(val), "ACTIVE %s", largeActive ? "LARGE" : "LEGACY");
+  canvas->setTextColor(labelCol, bg);
+  canvas->setCursor(8, y);
+  canvas->print(val);
+
+  y += 18;
+  snprintf(val, sizeof(val), "1  LARGE    %dx%dx%d%s", WORLD_W_LARGE, WORLD_H,
+           WORLD_D_LARGE, largeActive ? "  <" : "");
+  canvas->setTextColor(largeActive ? accent : valueCol, bg);
+  canvas->setCursor(8, y);
+  canvas->print(val);
+
+  y += 16;
+  snprintf(val, sizeof(val), "2  LEGACY   %dx%dx%d%s", WORLD_W_LEGACY, WORLD_H,
+           WORLD_D_LEGACY, legacyActive ? "  <" : "");
+  canvas->setTextColor(legacyActive ? accent : valueCol, bg);
+  canvas->setCursor(8, y);
+  canvas->print(val);
+
+  canvas->setTextColor(labelCol, bg);
+  canvas->setCursor(8, 78);
+  canvas->print("Press 1 or 2 to switch and regenerate.");
+  canvas->setCursor(8, 92);
+  canvas->print("World edits are not saved.");
+  canvas->setCursor(8, 106);
+  canvas->print("Switching resets the player position.");
 }
 
 void drawHelpOverlay() {
@@ -311,6 +377,7 @@ void drawHelpOverlay() {
     {"R", "respawn"},
     {"H", "help menu"},
     {"G", "debug menu"},
+    {"M", "world menu"},
   };
 
   uint16_t bg = rgb565(8, 12, 18);
@@ -358,6 +425,7 @@ void drawHelpOverlay() {
 void drawOverlay() {
   if (overlayMode == OVERLAY_HELP) drawHelpOverlay();
   else if (overlayMode == OVERLAY_DEBUG) drawDebugOverlay();
+  else if (overlayMode == OVERLAY_WORLD) drawWorldMenuOverlay();
 }
 
 void drawHud() {
@@ -417,7 +485,7 @@ void setupGame() {
   initBlockLook();
   initRenderer();
   drawBootScreen();
-  generateWorld(0x43415244U);
+  generateWorld(worldSeed, worldMode);
   initPlayer(player);
 
   hotbarIndex = 0;
@@ -446,6 +514,9 @@ void setupGame() {
   overlayMode = OVERLAY_NONE;
   prevHelpKey = false;
   prevDebugKey = false;
+  prevWorldKey = false;
+  prevLargeKey = false;
+  prevLegacyKey = false;
   refreshBattery(fpsTimerMs);
   batteryPolledOnce = true;
 }
@@ -477,6 +548,24 @@ void loopGame() {
   } else if (in.toggleDebug) {
     overlayMode = (overlayMode == OVERLAY_DEBUG) ? OVERLAY_NONE : OVERLAY_DEBUG;
     overlayChanged = true;
+  } else if (in.toggleWorld) {
+    overlayMode = (overlayMode == OVERLAY_WORLD) ? OVERLAY_NONE : OVERLAY_WORLD;
+    overlayChanged = true;
+  }
+
+  if (overlayMode == OVERLAY_WORLD) {
+    WorldSize requested = worldMode;
+    if (in.selectLarge) requested = WorldSize::Large;
+    else if (in.selectLegacy) requested = WorldSize::Legacy;
+    if (requested != worldMode) {
+      worldMode = requested;
+      generateWorld(worldSeed, worldMode);
+      initPlayer(player);
+      prevBreak = false;
+      prevPlace = false;
+      overlayMode = OVERLAY_NONE;
+      return;
+    }
   }
 
   if (overlayMode != OVERLAY_NONE) {

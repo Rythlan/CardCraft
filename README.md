@@ -2,7 +2,7 @@
 
 Voxel sandbox for the M5Stack Cardputer-Adv. Beta hobby project, inspired by `cave-mine-cardputer-alpha1` and rewritten for better performance.
 
-> Note: `0.2.0b` is nearly 2x faster than `0.1.0b` — worth updating if you're on an older build.
+> Note: `0.2.0b` and newer builds are faster — `0.2.0b` was nearly 2x faster than `0.1.0b`, worth updating if you're on an older build.
 
 <p align="center">
   <img src="./images/cardcraft.jpg" width="600" alt="CardCraft running on Cardputer-Adv">
@@ -11,6 +11,7 @@ Voxel sandbox for the M5Stack Cardputer-Adv. Beta hobby project, inspired by `ca
 ## Features
 
 - 3D voxel rendering at 120x67, scaled 2x to 240x135 (dual-core raycasting + pipelined SPI transfer)
+- 4-bit packed 64x40x64 world (48x40x48 legacy option via `M`)
 - Procedural terrain, caves, trees, coal and sand
 - Movement, collision, jumping, sprinting, block breaking and placing
 - 8-slot hotbar, crosshair and targeted-face highlight
@@ -34,6 +35,7 @@ Voxel sandbox for the M5Stack Cardputer-Adv. Beta hobby project, inspired by `ca
 | Respawn | `R` |
 | Help menu | `H` |
 | Debug stats | `G` |
+| World size menu | `M` |
 
 ## Build
 

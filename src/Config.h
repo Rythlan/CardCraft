@@ -4,7 +4,7 @@
 
 namespace cc {
 
-static constexpr const char *BUILD_TAG = "0.2.1b";
+static constexpr const char *BUILD_TAG = "0.3.0b";
 
 static constexpr int SCREEN_W = 240;
 static constexpr int SCREEN_H = 135;
@@ -13,9 +13,13 @@ static constexpr int RENDER_W = 120;
 static constexpr int RENDER_H = 67;
 static constexpr int PIXEL_SCALE = 2;
 
-static constexpr int WORLD_W = 48;
 static constexpr int WORLD_H = 40;
-static constexpr int WORLD_D = 48;
+static constexpr int WORLD_W_LEGACY = 48;
+static constexpr int WORLD_D_LEGACY = 48;
+static constexpr int WORLD_W_LARGE = 64;
+static constexpr int WORLD_D_LARGE = 64;
+static constexpr int WORLD_MAX_W = WORLD_W_LARGE;
+static constexpr int WORLD_MAX_D = WORLD_D_LARGE;
 
 static constexpr int FOG_LEVELS = 8;
 static constexpr float MAX_RAY_DIST = 34.0f;
@@ -56,6 +60,8 @@ enum Block : uint8_t {
   BLOCK_PLANKS,
   BLOCK_COUNT
 };
+
+static constexpr uint8_t BLOCK_BOUNDARY = 15;
 
 enum Face : uint8_t {
   FACE_XN = 0,

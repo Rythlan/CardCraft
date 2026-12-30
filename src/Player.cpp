@@ -78,8 +78,8 @@ void solveCollisions(Player &p, float dt) {
 
   if (p.x < 1.0f) p.x = 1.0f;
   if (p.z < 1.0f) p.z = 1.0f;
-  if (p.x > WORLD_W - 1.0f) p.x = WORLD_W - 1.0f;
-  if (p.z > WORLD_D - 1.0f) p.z = WORLD_D - 1.0f;
+  if (p.x > worldW - 1.0f) p.x = worldW - 1.0f;
+  if (p.z > worldD - 1.0f) p.z = worldD - 1.0f;
 
   if (p.y < 1.0f) {
     p.y = 1.0f;
@@ -96,8 +96,8 @@ void solveCollisions(Player &p, float dt) {
 }
 
 void initPlayer(Player &p) {
-  p.x = WORLD_W * 0.5f + 0.5f;
-  p.z = WORLD_D * 0.5f + 0.5f;
+  p.x = worldW * 0.5f + 0.5f;
+  p.z = worldD * 0.5f + 0.5f;
   p.y = (float)getSpawnY() + 1.0f;
   p.vx = p.vy = p.vz = 0.0f;
   p.yaw = 0.0f;

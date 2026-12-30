@@ -20,6 +20,9 @@ struct Input {
   bool respawn = false;
   bool toggleHelp = false;
   bool toggleDebug = false;
+  bool toggleWorld = false;
+  bool selectLarge = false;
+  bool selectLegacy = false;
   int hotbarSelect = -1;
   int hotbarStep = 0;
 };

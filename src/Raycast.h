@@ -69,12 +69,12 @@ inline bool traceRay(const RayOrigin &o,
   int idx = o.idx;
 
   // Test the starting cell too (eye is usually in air).
-  if ((unsigned)x >= (unsigned)WORLD_W || (unsigned)z >= (unsigned)WORLD_D ||
-      y >= WORLD_H) {
+  if ((unsigned)x >= (unsigned)worldW ||
+      (unsigned)z >= (unsigned)worldD || y >= WORLD_H) {
     out.hit = false;
     return false;
   }
-  uint8_t b = worldData[idx];
+  uint8_t b = worldBlockAt(idx);
   if (b != BLOCK_AIR) {
     out.hit = true;
     out.block = b;
@@ -108,16 +108,15 @@ inline bool traceRay(const RayOrigin &o,
     return false;
   }
 
-  // Step nearest axis; bounds-check and test the new cell. tMax is hit dist.
+  // Step nearest axis and test the new cell; border cells are a sentinel miss.
   for (;;) {
     if (tMaxX < tMaxY) {
       if (tMaxX < tMaxZ) {
         if (tMaxX > maxDist) break;
         x += stepX;
-        if ((unsigned)x >= (unsigned)WORLD_W) break;
         idx += idxStepX;
-        b = worldData[idx];
-        if (b != BLOCK_AIR) {
+        if (solidBlockAt(idx, b)) {
+          if (b == BLOCK_BOUNDARY) break;
           out.hit = true;
           out.block = b;
           out.face = faceX;
@@ -131,10 +130,9 @@ inline bool traceRay(const RayOrigin &o,
       } else {
         if (tMaxZ > maxDist) break;
         z += stepZ;
-        if ((unsigned)z >= (unsigned)WORLD_D) break;
         idx += idxStepZ;
-        b = worldData[idx];
-        if (b != BLOCK_AIR) {
+        if (solidBlockAt(idx, b)) {
+          if (b == BLOCK_BOUNDARY) break;
           out.hit = true;
           out.block = b;
           out.face = faceZ;
@@ -150,15 +148,13 @@ inline bool traceRay(const RayOrigin &o,
       if (tMaxY < tMaxZ) {
         if (tMaxY > maxDist) break;
         y += stepY;
-        // y < 0 hits the stone floor border.
-        if (y >= WORLD_H) break;
         if (stepY > 0 && y > maxSolidY) {
           out.hit = false;
           return false;
         }
         idx += idxStepY;
-        b = worldData[idx];
-        if (b != BLOCK_AIR) {
+        if (solidBlockAt(idx, b)) {
+          if (b == BLOCK_BOUNDARY) break;
           out.hit = true;
           out.block = b;
           out.face = faceY;
@@ -172,10 +168,9 @@ inline bool traceRay(const RayOrigin &o,
       } else {
         if (tMaxZ > maxDist) break;
         z += stepZ;
-        if ((unsigned)z >= (unsigned)WORLD_D) break;
         idx += idxStepZ;
-        b = worldData[idx];
-        if (b != BLOCK_AIR) {
+        if (solidBlockAt(idx, b)) {
+          if (b == BLOCK_BOUNDARY) break;
           out.hit = true;
           out.block = b;
           out.face = faceZ;

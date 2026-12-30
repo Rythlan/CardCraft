@@ -6,7 +6,9 @@
 
 namespace cc {
 
-uint8_t worldData[WORLD_SIZE];
+uint8_t worldPacked[WORLD_PACKED_SIZE];
+int worldW = WORLD_W_LARGE;
+int worldD = WORLD_D_LARGE;
 int maxSolidY = 0;
 
 namespace {
@@ -33,12 +35,13 @@ const uint8_t PERM[256] = {
 uint32_t g_seed = 1;
 int g_spawnY = 16;
 
-// Generation scratch (~15 KB), freed after generateWorld().
+// Generation scratch, freed after generateWorld().
 uint8_t *heights = nullptr;
 
-constexpr int CGX = WORLD_W / 2 + 1;
-constexpr int CGY = WORLD_H / 2 + 1;
-constexpr int CGZ = WORLD_D / 2 + 1;
+int cgW = 0;
+int cgH = 0;
+int cgD = 0;
+int cgLayer = 0;
 uint8_t *caveGrid = nullptr;
 
 inline uint32_t hash32(uint32_t x) {
@@ -139,7 +142,7 @@ float caveSample(int x, int y, int z) {
 }
 
 inline int cgridIndex(int x, int y, int z) {
-  return x + y * CGX + z * CGX * CGY;
+  return x + y * cgW + z * cgLayer;
 }
 
 int terrainHeightAt(int x, int z) {
@@ -167,11 +170,11 @@ float sampleCave(int x, int y, int z) {
 
   int i000 = cgridIndex(ix,     iy,     iz    );
   int i100 = i000 + 1;
-  int i010 = i000 + CGX;
+  int i010 = i000 + cgW;
   int i110 = i010 + 1;
-  int i001 = i000 + CGX * CGY;
+  int i001 = i000 + cgLayer;
   int i101 = i001 + 1;
-  int i011 = i001 + CGX;
+  int i011 = i001 + cgW;
   int i111 = i011 + 1;
 
   float x00 = lerp(caveGrid[i000], caveGrid[i100], tx);
@@ -184,9 +187,9 @@ float sampleCave(int x, int y, int z) {
 }
 
 void buildCaveGrid() {
-  for (int z = 0; z < CGZ; ++z) {
-    for (int y = 0; y < CGY; ++y) {
-      for (int x = 0; x < CGX; ++x) {
+  for (int z = 0; z < cgD; ++z) {
+    for (int y = 0; y < cgH; ++y) {
+      for (int x = 0; x < cgW; ++x) {
         float d = caveSample(x * 2, y * 2, z * 2);
         int v = (int)(d * 255.0f);
         if (v < 0) v = 0;
@@ -199,8 +202,8 @@ void buildCaveGrid() {
 
 bool isCave(int x, int y, int z, int surface) {
   if (y < 3 || y >= surface - 1) return false;
-  int dx = x - WORLD_W / 2;
-  int dz = z - WORLD_D / 2;
+  int dx = x - worldW / 2;
+  int dz = z - worldD / 2;
   if (dx * dx + dz * dz < 25) return false;
   float threshold = 0.635f + ((y >= surface - 5) ? 0.08f : 0.0f);
   return sampleCave(x, y, z) > threshold;
@@ -235,11 +238,11 @@ void generateTree(int cx, int cy, int cz, int trunkH) {
 }
 
 bool canGenerateTree(int cx, int cy, int cz) {
-  if (cx < 3 || cx >= WORLD_W - 3 || cz < 3 || cz >= WORLD_D - 3) return false;
+  if (cx < 3 || cx >= worldW - 3 || cz < 3 || cz >= worldD - 3) return false;
   if (cy < 1 || cy + 8 >= WORLD_H) return false;
   if (getBlock(cx, cy - 1, cz) != BLOCK_GRASS) return false;
-  int dx = cx - WORLD_W / 2;
-  int dz = cz - WORLD_D / 2;
+  int dx = cx - worldW / 2;
+  int dz = cz - worldD / 2;
   if (dx * dx + dz * dz < 36) return false;
   for (int y = 0; y < 7; ++y) {
     for (int z = -2; z <= 2; ++z) {
@@ -253,15 +256,15 @@ bool canGenerateTree(int cx, int cy, int cz) {
 }
 
 void generateTrees() {
-  for (int z = 3; z < WORLD_D - 3; z += 5) {
-    for (int x = 3; x < WORLD_W - 3; x += 5) {
+  for (int z = 3; z < worldD - 3; z += 5) {
+    for (int x = 3; x < worldW - 3; x += 5) {
       uint32_t h = hashCoord(x, 0, z);
       if ((h & 1) != 0) continue;
       int jx = (int)((h >> 4) & 1) - (int)((h >> 5) & 1);
       int jz = (int)((h >> 6) & 1) - (int)((h >> 7) & 1);
       int tx = x + jx;
       int tz = z + jz;
-      int ty = heights[tx + tz * WORLD_W] + 1;
+      int ty = heights[tx + tz * worldW] + 1;
       if (canGenerateTree(tx, ty, tz)) {
         int trunkH = 4 + (int)((h >> 9) & 1);
         generateTree(tx, ty, tz, trunkH);
@@ -271,11 +274,14 @@ void generateTrees() {
 }
 
 void fillBorder() {
-  for (int z = -1; z <= WORLD_D; ++z) {
+  for (int z = -1; z <= worldD; ++z) {
     for (int y = -1; y <= WORLD_H; ++y) {
-      for (int x = -1; x <= WORLD_W; ++x) {
-        if (x < 0 || x >= WORLD_W || z < 0 || z >= WORLD_D || y < 0) {
-          worldData[worldIndex(x, y, z)] = BLOCK_STONE;
+      for (int x = -1; x <= worldW; ++x) {
+        bool outside = x < 0 || x >= worldW || z < 0 || z >= worldD;
+        if (outside || y >= WORLD_H) {
+          storeWorldBlock(worldIndex(x, y, z), BLOCK_BOUNDARY);
+        } else if (y < 0) {
+          storeWorldBlock(worldIndex(x, y, z), BLOCK_STONE);
         }
       }
     }
@@ -284,30 +290,37 @@ void fillBorder() {
 
 }
 
-void generateWorld(uint32_t seed) {
+void generateWorld(uint32_t seed, WorldSize size) {
   g_seed = seed ? seed : 1;
-  memset(worldData, BLOCK_AIR, sizeof(worldData));
+  bool large = size == WorldSize::Large;
+  worldW = large ? WORLD_W_LARGE : WORLD_W_LEGACY;
+  worldD = large ? WORLD_D_LARGE : WORLD_D_LEGACY;
+  memset(worldPacked, 0, sizeof(worldPacked));
   maxSolidY = 0;
-  heights = (uint8_t *)malloc(WORLD_W * WORLD_D);
-  caveGrid = (uint8_t *)malloc(CGX * CGY * CGZ);
+  cgW = worldW / 2 + 1;
+  cgH = WORLD_H / 2 + 1;
+  cgD = worldD / 2 + 1;
+  cgLayer = cgW * cgH;
+  heights = (uint8_t *)malloc(worldW * worldD);
+  caveGrid = (uint8_t *)malloc(cgW * cgH * cgD);
   if (!heights || !caveGrid) {
-    // OOM at boot; leave the world empty.
+    // OOM; leave the world empty.
     free(heights);
     free(caveGrid);
     heights = nullptr;
     caveGrid = nullptr;
     return;
   }
-  for (int z = 0; z < WORLD_D; ++z) {
-    for (int x = 0; x < WORLD_W; ++x) {
-      heights[x + z * WORLD_W] = (uint8_t)terrainHeightAt(x, z);
+  for (int z = 0; z < worldD; ++z) {
+    for (int x = 0; x < worldW; ++x) {
+      heights[x + z * worldW] = (uint8_t)terrainHeightAt(x, z);
     }
   }
   buildCaveGrid();
 
-  for (int z = 0; z < WORLD_D; ++z) {
-    for (int x = 0; x < WORLD_W; ++x) {
-      int h = heights[x + z * WORLD_W];
+  for (int z = 0; z < worldD; ++z) {
+    for (int x = 0; x < worldW; ++x) {
+      int h = heights[x + z * worldW];
       bool sandy = h <= 12;
       for (int y = 0; y <= h; ++y) {
         uint8_t b;
@@ -337,7 +350,7 @@ void generateWorld(uint32_t seed) {
 
   generateTrees();
   fillBorder();
-  g_spawnY = heights[WORLD_W / 2 + (WORLD_D / 2) * WORLD_W];
+  g_spawnY = heights[worldW / 2 + (worldD / 2) * worldW];
   free(heights);
   heights = nullptr;
   free(caveGrid);

@@ -12,6 +12,8 @@ static constexpr int WORLD_LAYER = PW * PH;
 static constexpr int WORLD_SIZE = PW * PH * PD;
 
 extern uint8_t worldData[WORLD_SIZE];
+// Upper bound on solid block y; stale-high after breaking is safe.
+extern int maxSolidY;
 
 void generateWorld(uint32_t seed);
 int getSpawnY();
@@ -38,7 +40,11 @@ inline bool isSolid(uint8_t b) {
 
 inline void setBlock(int x, int y, int z, uint8_t b) {
   if (!inWorld(x, y, z)) return;
-  worldData[worldIndex(x, y, z)] = b;
+  int idx = worldIndex(x, y, z);
+  uint8_t old = worldData[idx];
+  if (old == b) return;
+  worldData[idx] = b;
+  if (old == BLOCK_AIR && y > maxSolidY) maxSolidY = y;
 }
 
 }

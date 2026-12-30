@@ -83,8 +83,7 @@ uint16_t shadeHit(const RayHit &h, float ox, float oy, float oz, float dx,
   return c;
 }
 
-// Renders scanlines [firstPy, RENDER_H) stepping by pyStep; the two cores
-// split even/odd lines so both stay busy at any pitch.
+// Render scanlines [firstPy, RENDER_H) with step pyStep (2 = split cores).
 void renderRows(const Player &p, const RayHit &target, uint16_t *fb,
                 int firstPy, int pyStep) {
   float ox = p.x;
@@ -207,8 +206,8 @@ void renderScene(const Player &p, const RayHit &target, uint16_t *fb) {
     g_job.p = &p;
     g_job.target = &target;
     g_job.fb = fb;
-    xTaskNotifyGive(g_workerTask);   // odd rows -> core 1
-    renderRows(p, target, fb, 0, 2); // even rows -> here
+    xTaskNotifyGive(g_workerTask);   // worker: odd rows
+    renderRows(p, target, fb, 0, 2); // main: even rows
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
   } else {
     renderRows(p, target, fb, 0, 1);

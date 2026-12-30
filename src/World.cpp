@@ -2,10 +2,12 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 namespace cc {
 
 uint8_t worldData[WORLD_SIZE];
+int maxSolidY = 0;
 
 namespace {
 
@@ -31,7 +33,7 @@ const uint8_t PERM[256] = {
 uint32_t g_seed = 1;
 int g_spawnY = 16;
 
-// Generation-only scratch, freed right after generateWorld() (~15 KB SRAM).
+// Generation scratch (~15 KB), freed after generateWorld().
 uint8_t *heights = nullptr;
 
 constexpr int CGX = WORLD_W / 2 + 1;
@@ -284,10 +286,12 @@ void fillBorder() {
 
 void generateWorld(uint32_t seed) {
   g_seed = seed ? seed : 1;
+  memset(worldData, BLOCK_AIR, sizeof(worldData));
+  maxSolidY = 0;
   heights = (uint8_t *)malloc(WORLD_W * WORLD_D);
   caveGrid = (uint8_t *)malloc(CGX * CGY * CGZ);
   if (!heights || !caveGrid) {
-    // OOM at boot; the canvas allocation right after shows an error screen.
+    // OOM at boot; leave the world empty.
     free(heights);
     free(caveGrid);
     heights = nullptr;
@@ -322,9 +326,6 @@ void generateWorld(uint32_t seed) {
           }
         }
         setBlock(x, y, z, b);
-      }
-      for (int y = h + 1; y < WORLD_H; ++y) {
-        setBlock(x, y, z, BLOCK_AIR);
       }
       for (int y = 3; y <= h; ++y) {
         if (isCave(x, y, z, h)) {

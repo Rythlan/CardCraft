@@ -14,7 +14,7 @@ struct RayHit {
   float dist;
 };
 
-// Eye cell and per-axis boundary distances; constant for all rays in a frame.
+// Eye cell and boundary distances, constant per frame.
 struct RayOrigin {
   int x, y, z;
   int idx;
@@ -23,7 +23,7 @@ struct RayOrigin {
   float toNegZ, toPosZ;
 };
 
-// Per-axis DDA state. X/Z axes change per pixel; the Y axis is shared by a row.
+// Per-axis DDA state; X/Z change per pixel, Y per row.
 struct RayAxis {
   float tDelta;
   float tMax;
@@ -68,7 +68,7 @@ inline bool traceRay(const RayOrigin &o,
   int z = o.z;
   int idx = o.idx;
 
-  // Check the starting cell too; the eye is virtually always in air.
+  // Test the starting cell too (eye is usually in air).
   if ((unsigned)x >= (unsigned)WORLD_W || (unsigned)z >= (unsigned)WORLD_D ||
       y >= WORLD_H) {
     out.hit = false;
@@ -102,9 +102,13 @@ inline bool traceRay(const RayOrigin &o,
   float tMaxY = ay.tMax;
   float tMaxZ = az.tMax;
 
-  // Each branch steps one axis, bounds-checks it, and tests the new cell at
-  // once; the stepped axis' tMax is the hit distance. Termination: the
-  // smallest tMax always grows by its tDelta, so maxDist is always passed.
+  // No solids above maxSolidY.
+  if (stepY > 0 && y > maxSolidY) {
+    out.hit = false;
+    return false;
+  }
+
+  // Step nearest axis; bounds-check and test the new cell. tMax is hit dist.
   for (;;) {
     if (tMaxX < tMaxY) {
       if (tMaxX < tMaxZ) {
@@ -146,8 +150,12 @@ inline bool traceRay(const RayOrigin &o,
       if (tMaxY < tMaxZ) {
         if (tMaxY > maxDist) break;
         y += stepY;
-        // y < 0 lands in the stone border fillBorder() leaves at the bottom.
+        // y < 0 hits the stone floor border.
         if (y >= WORLD_H) break;
+        if (stepY > 0 && y > maxSolidY) {
+          out.hit = false;
+          return false;
+        }
         idx += idxStepY;
         b = worldData[idx];
         if (b != BLOCK_AIR) {

@@ -4,7 +4,7 @@
 
 namespace cc {
 
-static constexpr const char *BUILD_TAG = "0.2.0b";
+static constexpr const char *BUILD_TAG = "0.2.1b";
 
 static constexpr int SCREEN_W = 240;
 static constexpr int SCREEN_H = 135;

@@ -21,14 +21,13 @@ enum Overlay : uint8_t {
   OVERLAY_DEBUG
 };
 
-// Ping-pong buffers: the next frame renders while the previous is still
-// going out over SPI.
+// Ping-pong canvases: render one while the other transfers over SPI.
 M5Canvas canvasA(&M5Cardputer.Display);
 M5Canvas canvasB(&M5Cardputer.Display);
-M5Canvas *canvas = &canvasA;   // being drawn into; swapped after each push
-M5Canvas *backBuf = &canvasB;  // in flight after a push
-bool pipeline = true;          // false if the second canvas failed to allocate
-bool displayTxOpen = false;    // display transaction held open across frames
+M5Canvas *canvas = &canvasA;   // draw target; swapped after push
+M5Canvas *backBuf = &canvasB;  // in flight after push
+bool pipeline = true;          // false if second canvas alloc failed
+bool displayTxOpen = false;    // SPI transaction held open across frames
 Player player;
 RayHit targetHit;
 
@@ -156,7 +155,7 @@ Input readInput() {
     }
   }
   if (ks.space) in.jump = true;
-  // Cardputer-Adv uses Fn/Opt for sprint; keep Shift as a fallback.
+  // Fn/Opt sprint, Shift fallback.
   in.sprint = ks.fn || ks.opt || ks.shift;
   in.toggleHelp = helpDown && !prevHelpKey;
   in.toggleDebug = debugDown && !prevDebugKey;
@@ -435,7 +434,6 @@ void setupGame() {
     while (true) delay(1000);
   }
 
-  // Second buffer enables the pipeline; without it we wait for each push.
   backBuf->setPsram(false);
   backBuf->setColorDepth(16);
   pipeline = backBuf->createSprite(SCREEN_W, SCREEN_H);
@@ -488,7 +486,7 @@ void loopGame() {
     bool redraw = overlayChanged || batteryUpdated ||
                   (overlayMode == OVERLAY_DEBUG && now - lastOverlayDrawMs >= 500);
     if (redraw) {
-      // A frame may still be in flight; wait before redrawing into a buffer.
+      // Wait for any in-flight frame before redrawing.
       M5Cardputer.Display.waitDMA();
       canvas->startWrite();
       drawOverlay();
@@ -527,9 +525,8 @@ void loopGame() {
   canvas->endWrite();
 
   if (pipeline) {
-    // One transaction stays open across frames, so pushSprite() only queues
-    // the transfer and returns; the next push's window commands wait for it,
-    // keeping the two buffers from colliding.
+    // One SPI transaction stays open: pushSprite() queues and returns, and
+    // the next push waits on the bus before reusing the buffer.
     if (!displayTxOpen) {
       M5Cardputer.Display.startWrite();
       displayTxOpen = true;

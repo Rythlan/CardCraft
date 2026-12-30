@@ -5,7 +5,7 @@
 namespace cc {
 
 extern uint8_t blockTextures[BLOCK_COUNT][FACE_COUNT][64];
-// Display-order (byte-swapped) RGB565 for direct M5Canvas buffer writes.
+// Byte-swapped RGB565 for direct framebuffer writes.
 extern uint16_t blockPalettes[BLOCK_COUNT][FACE_COUNT][FOG_LEVELS][16];
 extern uint16_t blockUiColor[BLOCK_COUNT];
 extern const char* const blockNames[BLOCK_COUNT];
